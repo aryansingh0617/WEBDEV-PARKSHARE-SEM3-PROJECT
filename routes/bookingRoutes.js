@@ -1,0 +1,23 @@
+const router = require('express').Router();
+const Booking = require('../models/Booking'); const Parking = require('../models/Parking');
+const { protect, allowRoles } = require('../middleware/authMiddleware');
+const asMinutes = value => { const [h,m] = String(value).split(':').map(Number); return h * 60 + m; };
+router.post('/', protect, allowRoles('driver'), async (req,res,next) => { try {
+  const { parkingId, bookingDate, startTime, endTime } = req.body;
+  if (!parkingId || !bookingDate || !startTime || !endTime) return res.status(400).json({message:'Complete all booking fields.'});
+  const date = new Date(`${bookingDate}T00:00:00`); const today = new Date(); today.setHours(0,0,0,0);
+  if (Number.isNaN(date.getTime()) || date < today) return res.status(400).json({message:'Choose today or a future date.'});
+  const start = asMinutes(startTime), end = asMinutes(endTime); if (!Number.isFinite(start)||!Number.isFinite(end)||end<=start) return res.status(400).json({message:'End time must be later than start time.'});
+  const parking=await Parking.findById(parkingId); if(!parking||!parking.isActive)return res.status(404).json({message:'This parking space is unavailable.'});
+  if(String(parking.ownerId)===String(req.user.id))return res.status(403).json({message:'You cannot book your own parking space.'});
+  if(start<asMinutes(parking.availableFrom)||end>asMinutes(parking.availableTo))return res.status(400).json({message:`Choose a time between ${parking.availableFrom} and ${parking.availableTo}.`});
+  const day=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][date.getDay()]; if(!parking.availableDays.includes(day))return res.status(400).json({message:'This space is not available on the selected day.'});
+  const existing=await Booking.find({parkingId,bookingDate,status:'confirmed'}); const overlaps=existing.some(b=>start<asMinutes(b.endTime)&&end>asMinutes(b.startTime)); if(overlaps)return res.status(409).json({message:'That time overlaps an existing confirmed booking.'});
+  const duration=(end-start)/60; const booking=await Booking.create({userId:req.user.id,ownerId:parking.ownerId,parkingId,bookingDate,startTime,endTime,duration,totalAmount:Number((duration*parking.pricePerHour).toFixed(2))});
+  res.status(201).json({message:'Booking confirmed!',booking});
+}catch(e){next(e)}});
+router.get('/my',protect,allowRoles('driver'),async(req,res,next)=>{try{res.json({bookings:await Booking.find({userId:req.user.id}).populate('parkingId','title address city pricePerHour').sort({bookingDate:-1,createdAt:-1})})}catch(e){next(e)}});
+router.get('/owner',protect,allowRoles('owner'),async(req,res,next)=>{try{res.json({bookings:await Booking.find({ownerId:req.user.id}).populate('parkingId','title address city').populate('userId','name phone email').sort({bookingDate:-1,createdAt:-1})})}catch(e){next(e)}});
+router.get('/:id',protect,async(req,res,next)=>{try{const booking=await Booking.findById(req.params.id).populate('parkingId').populate('userId','name email phone');if(!booking)return res.status(404).json({message:'Booking not found.'});if(String(booking.userId._id)!==req.user.id&&String(booking.ownerId)!==req.user.id)return res.status(403).json({message:'Not authorized.'});res.json({booking})}catch(e){next(e)}});
+router.patch('/:id/cancel',protect,allowRoles('driver'),async(req,res,next)=>{try{const booking=await Booking.findOne({_id:req.params.id,userId:req.user.id});if(!booking)return res.status(404).json({message:'Booking not found.'});if(booking.status!=='confirmed')return res.status(400).json({message:'Only confirmed bookings can be cancelled.'});const startDate=new Date(`${booking.bookingDate}T${booking.startTime}`);if(startDate<=new Date())return res.status(400).json({message:'Past or active bookings cannot be cancelled.'});booking.status='cancelled';await booking.save();res.json({message:'Booking cancelled.',booking})}catch(e){next(e)}});
+module.exports=router;

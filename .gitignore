@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.local
+data/
+.gh/
+.vercel/
+*.log
+
+.vercel
+.env*

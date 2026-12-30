@@ -1,0 +1,6 @@
+node_modules
+data
+.env
+.env.local
+server-test.out.log
+server-test.err.log
